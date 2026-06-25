@@ -136,46 +136,91 @@ def make_zip(template, df, fields, styles, font_file) -> bytes:
     return zip_buf.getvalue()
 
 
+
 st.title("Generator certyfikatow PDF")
-st.caption("Wgraj grafike certyfikatu, Excel i opcjonalnie wlasna czcionke. Ustaw pozycje tekstu i wygeneruj PDF-y.")
+st.caption("Wgraj grafike certyfikatu, Excel i opcjonalnie wlasna czcionke. Po lewej ustawiasz pola, po prawej od razu widzisz podglad.")
 
-left, right = st.columns([1, 1])
-
-with left:
-    st.header("1. Pliki")
+st.markdown("### 1. Pliki")
+file_col1, file_col2, file_col3 = st.columns(3)
+with file_col1:
     template_file = st.file_uploader("Grafika certyfikatu / szablon", type=["png", "jpg", "jpeg", "pdf"])
+with file_col2:
     excel_file = st.file_uploader("Lista uczestnikow Excel", type=["xlsx"])
+with file_col3:
     font_file = st.file_uploader("Wlasna czcionka TTF/OTF", type=["ttf", "otf"])
 
-    st.header("2. Dane z Excela")
-    df = None
-    fields = {}
-    if excel_file:
-        df = pd.read_excel(excel_file, dtype=str).fillna("")
+df = None
+fields = {}
+columns = ["-- brak --"]
+if excel_file:
+    raw_df = pd.read_excel(excel_file, dtype=str).fillna("")
+    st.session_state.setdefault("excel_loaded_name", excel_file.name)
+    if st.session_state.get("excel_loaded_name") != excel_file.name:
+        st.session_state["excel_loaded_name"] = excel_file.name
+        st.session_state.pop("edited_excel_df", None)
+    st.session_state.setdefault("edited_excel_df", raw_df.copy())
+    df = st.session_state["edited_excel_df"]
+    columns = ["-- brak --"] + list(df.columns)
+
+
+def build_person_label(row: pd.Series, fields: dict, idx: int) -> str:
+    first = str(row.get(fields.get("first"), "")).strip() if fields.get("first") != "-- brak --" else ""
+    last = str(row.get(fields.get("last"), "")).strip() if fields.get("last") != "-- brak --" else ""
+    npwz = str(row.get(fields.get("npwz"), "")).strip().replace(".0", "") if fields.get("npwz") != "-- brak --" else ""
+    name = " ".join([x for x in [first, last] if x])
+    parts = [f"{idx + 1}"]
+    if name:
+        parts.append(name)
+    if npwz:
+        parts.append(f"NPWZ: {npwz}")
+    return " - ".join(parts)
+
+template_img = None
+if template_file:
+    template_img = load_template(template_file)
+
+control_col, preview_col = st.columns([0.82, 1.18], gap="large")
+
+with control_col:
+    st.markdown("### 2. Dane i ustawienia")
+
+    if df is not None:
         st.success(f"Wczytano {len(df)} wierszy")
-        st.dataframe(df.head(10), use_container_width=True)
-        columns = ["-- brak --"] + list(df.columns)
+        with st.expander("Edytowalny podglad danych z Excela", expanded=True):
+            edited_df = st.data_editor(
+                df,
+                num_rows="dynamic",
+                use_container_width=True,
+                key="excel_data_editor",
+            )
+            edited_df = edited_df.fillna("").astype(str)
+            st.session_state["edited_excel_df"] = edited_df
+            df = edited_df
+            columns = ["-- brak --"] + list(df.columns)
+
         fields["first"] = st.selectbox("Kolumna: imie", columns, index=1 if len(columns) > 1 else 0)
         fields["last"] = st.selectbox("Kolumna: nazwisko", columns, index=2 if len(columns) > 2 else 0)
         fields["npwz"] = st.selectbox("Kolumna: NPWZ", columns, index=3 if len(columns) > 3 else 0)
         fields["extra"] = st.selectbox("Dodatkowe pole na certyfikacie", columns, index=0)
+    else:
+        st.info("Wgraj Excel, aby wybrac kolumny i wygenerowac certyfikaty.")
+        fields = {"first": "-- brak --", "last": "-- brak --", "npwz": "-- brak --", "extra": "-- brak --"}
 
-with right:
-    st.header("3. Ustawienia tekstu")
+    st.markdown("### 3. Pozycja tekstu")
     align_options = ["Lewo", "Srodek", "Prawo"]
 
     with st.expander("Imie i nazwisko", expanded=True):
         name_style = TextStyle(
-            x_pct=st.slider("X imie i nazwisko (%)", 0.0, 100.0, 50.0, 0.5),
-            y_pct=st.slider("Y imie i nazwisko (%)", 0.0, 100.0, 48.0, 0.5),
+            x_pct=st.slider("X imie i nazwisko (%)", 0.0, 100.0, 50.0, 0.1),
+            y_pct=st.slider("Y imie i nazwisko (%)", 0.0, 100.0, 48.0, 0.1),
             size=st.slider("Rozmiar imienia i nazwiska", 8, 120, 48),
             color=st.color_picker("Kolor imienia i nazwiska", "#000000"),
             align=st.selectbox("Wyrownanie imienia i nazwiska", align_options, index=1),
         )
     with st.expander("NPWZ", expanded=True):
         npwz_style = TextStyle(
-            x_pct=st.slider("X NPWZ (%)", 0.0, 100.0, 50.0, 0.5),
-            y_pct=st.slider("Y NPWZ (%)", 0.0, 100.0, 58.0, 0.5),
+            x_pct=st.slider("X NPWZ (%)", 0.0, 100.0, 50.0, 0.1),
+            y_pct=st.slider("Y NPWZ (%)", 0.0, 100.0, 58.0, 0.1),
             size=st.slider("Rozmiar NPWZ", 8, 80, 26),
             color=st.color_picker("Kolor NPWZ", "#000000"),
             align=st.selectbox("Wyrownanie NPWZ", align_options, index=1),
@@ -183,8 +228,8 @@ with right:
         )
     with st.expander("Dodatkowe pole", expanded=False):
         extra_style = TextStyle(
-            x_pct=st.slider("X dodatkowe (%)", 0.0, 100.0, 50.0, 0.5),
-            y_pct=st.slider("Y dodatkowe (%)", 0.0, 100.0, 66.0, 0.5),
+            x_pct=st.slider("X dodatkowe (%)", 0.0, 100.0, 50.0, 0.1),
+            y_pct=st.slider("Y dodatkowe (%)", 0.0, 100.0, 66.0, 0.1),
             size=st.slider("Rozmiar dodatkowego pola", 8, 80, 24),
             color=st.color_picker("Kolor dodatkowego pola", "#000000"),
             align=st.selectbox("Wyrownanie dodatkowego pola", align_options, index=1),
@@ -193,28 +238,34 @@ with right:
 
 styles = {"name": name_style, "npwz": npwz_style, "extra": extra_style}
 
-st.header("4. Podglad i generowanie")
-if template_file:
-    template_img = load_template(template_file)
-    st.write(f"Rozmiar szablonu: {template_img.width} x {template_img.height} px")
+with preview_col:
+    st.markdown("### 4. Podglad na zywo")
+    if template_img is not None:
+        st.caption(f"Rozmiar szablonu: {template_img.width} x {template_img.height} px")
+        if df is not None and len(df) > 0:
+            person_options = list(range(len(df)))
+            selected_person = st.selectbox(
+                "Osoba do podgladu",
+                person_options,
+                format_func=lambda i: build_person_label(df.iloc[i], fields, i),
+                index=min(st.session_state.get("selected_preview_index", 0), len(df) - 1),
+                key="selected_preview_index",
+            )
+            preview = compose_certificate(template_img, df.iloc[selected_person], fields, styles, font_file)
+            st.image(preview, caption=f"Podglad certyfikatu - {build_person_label(df.iloc[selected_person], fields, selected_person)}", use_container_width=True)
 
-    if df is not None and len(df) > 0:
-        preview_index = st.slider("Wiersz do podgladu", 0, len(df) - 1, 0)
-        preview = compose_certificate(template_img, df.iloc[preview_index], fields, styles, font_file)
-        st.image(preview, caption="Podglad certyfikatu", use_container_width=True)
-
-        col_a, col_b = st.columns(2)
-        with col_a:
-            pdf_preview = image_to_pdf_bytes(preview)
-            st.download_button("Pobierz PDF z podgladu", pdf_preview, file_name="podglad_certyfikatu.pdf", mime="application/pdf")
-        with col_b:
-            if st.button("Generuj ZIP dla calej listy", type="primary"):
-                zip_bytes = make_zip(template_img, df, fields, styles, font_file)
-                st.session_state["zip_bytes"] = zip_bytes
-        if "zip_bytes" in st.session_state:
-            st.download_button("Pobierz ZIP z certyfikatami", st.session_state["zip_bytes"], file_name="certyfikaty_pdf.zip", mime="application/zip")
+            action_col1, action_col2 = st.columns(2)
+            with action_col1:
+                pdf_preview = image_to_pdf_bytes(preview)
+                st.download_button("Pobierz PDF z podgladu", pdf_preview, file_name="podglad_certyfikatu.pdf", mime="application/pdf", use_container_width=True)
+            with action_col2:
+                if st.button("Generuj ZIP dla calej listy", type="primary", use_container_width=True):
+                    zip_bytes = make_zip(template_img, df, fields, styles, font_file)
+                    st.session_state["zip_bytes"] = zip_bytes
+            if "zip_bytes" in st.session_state:
+                st.download_button("Pobierz ZIP z certyfikatami", st.session_state["zip_bytes"], file_name="certyfikaty_pdf.zip", mime="application/zip", use_container_width=True)
+        else:
+            st.info("Wgraj Excel, aby zobaczyc podglad z danymi uczestnika.")
+            st.image(template_img, caption="Wgrany szablon", use_container_width=True)
     else:
-        st.info("Wgraj Excel, aby zobaczyc podglad z danymi uczestnika.")
-        st.image(template_img, caption="Wgrany szablon", use_container_width=True)
-else:
-    st.info("Najpierw wgraj grafike certyfikatu.")
+        st.info("Najpierw wgraj grafike certyfikatu. Po wgraniu podglad bedzie widoczny tutaj od razu.")
